@@ -1,0 +1,9 @@
+{
+  "name": "world-multiplayer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "World, a small round planet you can share with friends",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "ws": "^8.18.0" },
+  "engines": { "node": ">=20" }
+}
