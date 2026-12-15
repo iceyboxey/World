@@ -18,17 +18,23 @@ const server = http.createServer((req, res) => {
   fs.createReadStream(page).pipe(res);
 });
 
-const wss = new WebSocketServer({ server, maxPayload: 4096 });
+const wss = new WebSocketServer({ server, maxPayload: 4 * 1024 * 1024 });
 const planets = new Map();          // planet id -> { id, slot, key, name, seed, changes, seen }
 const players = new Map();          // player id -> { ws, home, on, state }
 let nextPlayer = 1, nextPlanet = 1;
+
+// Weird planets everybody can visit. They are always there and everyone can build on them.
+[['Candy', 'candy', 271828], ['Lava', 'lava', 314159], ['Cheese', 'cheese', 161803], ['Spore', 'spore', 141421]].forEach(([name, kind, seed], i) => {
+  const id = nextPlanet++;
+  planets.set(id, { id, slot: 100 + i, key: null, name, kind, seed, changes: [], seen: Date.now(), wild: true });
+});
 
 const send = (ws, msg) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); };
 const others = (id, msg, filter) => players.forEach((p, other) => {
   if (other !== id && p.home && (!filter || filter(p))) send(p.ws, msg);
 });
-const online = planet => [...players.values()].some(p => p.home === planet.id);
-const info = p => ({ id: p.id, slot: p.slot, seed: p.seed, name: p.name, online: online(p) });
+const online = planet => planet.wild || [...players.values()].some(p => p.home === planet.id);
+const info = p => ({ id: p.id, slot: p.slot, seed: p.seed, name: p.name, online: online(p), kind: p.kind });
 const count = () => others(0, { t: 'count', n: [...players.values()].filter(p => p.home).length });
 
 const num = v => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1e6;
@@ -47,9 +53,9 @@ function cleanChange(c) {
 }
 
 // Find the planet that belongs to this browser, or make a new one.
-function planetFor(key, name) {
+function planetFor(key, name, save) {
   for (const p of planets.values()) if (p.key === key) return p;
-  if (planets.size >= MAX_PLANETS) {
+  if ([...planets.values()].filter(p => !p.wild).length >= MAX_PLANETS) {
     const oldest = [...planets.values()].filter(p => !online(p)).sort((a, b) => a.seen - b.seen)[0];
     planets.delete(oldest.id);
     others(0, { t: 'removed', id: oldest.id });
@@ -58,6 +64,11 @@ function planetFor(key, name) {
   let slot = 0;
   while (used.has(slot)) slot++;
   const planet = { id: nextPlanet++, slot, key, name, seed: Math.floor(Math.random() * 1e9), changes: [], seen: Date.now() };
+  // The browser kept a copy of this player's world (the server forgets everything when it restarts): bring it back.
+  if (save && Number.isInteger(save.seed) && save.seed >= 0 && save.seed < 1e9 && Array.isArray(save.changes)) {
+    planet.seed = save.seed;
+    planet.changes = save.changes.slice(0, MAX_CHANGES).map(cleanChange).filter(Boolean);
+  }
   planets.set(planet.id, planet);
   return planet;
 }
@@ -76,7 +87,7 @@ wss.on('connection', ws => {
     if (!msg) return;
 
     if (msg.t === 'hello' && !me.home && tag(msg.key)) {
-      const planet = planetFor(msg.key, cleanName(msg.name) || 'Player ' + id);
+      const planet = planetFor(msg.key, cleanName(msg.name) || 'Player ' + id, msg.save);
       me.home = planet.id;
       planet.seen = Date.now();
       send(ws, {
@@ -88,6 +99,13 @@ wss.on('connection', ws => {
       count();
     } else if (!me.home) {
       return;
+    } else if (msg.t === 'reset') {
+      const planet = planets.get(me.home);
+      if (!planet || Date.now() - (me.resetAt || 0) < 3000) return;
+      me.resetAt = Date.now();
+      planet.seed = Math.floor(Math.random() * 1e9);
+      planet.changes = [];
+      players.forEach(p => send(p.ws, { t: 'reset', planet: info(planet) }));
     } else if (msg.t === 'visit' && planets.has(msg.planet)) {
       me.on = msg.planet;
       send(ws, { t: 'planet', id: me.on, changes: planets.get(me.on).changes });
