@@ -1,4 +1,4 @@
-// World multiplayer server: every player owns a planet in one shared universe.
+// Worlds multiplayer server: every player owns a planet in one shared universe.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -140,4 +140,4 @@ setInterval(() => wss.clients.forEach(ws => {
   ws.ping();
 }), 30000);
 
-server.listen(PORT, '0.0.0.0', () => console.log(`World universe is running on port ${PORT}`));
+server.listen(PORT, '0.0.0.0', () => console.log(`Worlds is running on port ${PORT}`));
